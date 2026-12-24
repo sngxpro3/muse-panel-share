@@ -1,9 +1,9 @@
-// Muse 用量面板 v1.2.0 · 小/中/大/超大号
+// Muse 用量面板 · 小/中/大/超大号 + 锁屏三尺寸
 // 尺寸标准：以 Widget.displaySize 为唯一尺寸来源，所有列宽/条宽由实际宽高推导，
 // 不写死像素宽；每种 family 有明确的高度预算，内容超预算时先降字号/间距、再删次要行，
 // 绝不让固有尺寸溢出小组件（溢出会被 SwiftUI 居中裁切，表现为上下/左右显示不全）。
 import { VStack, HStack, ZStack, Text, Image, Spacer, Capsule, RoundedRectangle, Button, Script, Widget } from 'scripting'
-import { fetchUsage, cached, dataUrl, resetCountdown, fmtTokens, fmtBytes, type Payload } from './client'
+import { fetchUsage, cached, dataUrl, resetCountdown, fmtTokens, fmtBytes, isStale, nextReloadDate, VERSION, type Payload } from './client'
 import { RefreshIntent } from './app_intents'
 
 const BLUE = { light: '#2B4BD8', dark: '#8FA8FF' }
@@ -35,7 +35,7 @@ function Cell(p: { icon: string; label: string; value: string; sub?: string; col
   )
 }
 
-function Header(p: { data: Payload; small?: boolean }) {
+function Header(p: { data: Payload; small?: boolean; stale?: boolean }) {
   const stamp = new Date(p.data.current.when).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   if (p.small) {
     // 小号宽度 ~155-170pt：只留标题+计划+刷新，版本/同步时间放不下就删，不许截断成 Mu…
@@ -43,6 +43,8 @@ function Header(p: { data: Payload; small?: boolean }) {
       <HStack spacing={4}>
         <Image systemName="moon.stars.fill" font={12} foregroundStyle={PURPLE} />
         <Text font={12} fontWeight="bold" foregroundStyle={INK} lineLimit={1} minScaleFactor={0.7}>Muse 面板</Text>
+        {p.stale ? <Text font={8.5} fontWeight="semibold" foregroundStyle="#FFFFFF" lineLimit={1}
+          padding={{ horizontal: 5, vertical: 2 }} background={<Capsule fill={AMBER} />}>过期</Text> : null}
         <Spacer minLength={0} />
         <Button buttonStyle="plain" intent={RefreshIntent(undefined)}>
           <Image systemName="arrow.clockwise" font={11} foregroundStyle={BLUE} />
@@ -56,9 +58,11 @@ function Header(p: { data: Payload; small?: boolean }) {
     <HStack spacing={5}>
       <Image systemName="moon.stars.fill" font={12} foregroundStyle={PURPLE} />
       <Text font={12.5} fontWeight="bold" foregroundStyle={INK} lineLimit={1} minScaleFactor={0.7}>Muse 用量面板</Text>
-      <Text font={8} foregroundStyle={PURPLE} lineLimit={1}>v1.2.0</Text>
+      <Text font={8} foregroundStyle={PURPLE} lineLimit={1}>v{VERSION}</Text>
       <Spacer minLength={0} />
-      <Text font={8.5} foregroundStyle={MUTED} lineLimit={1} minScaleFactor={0.7}>{stamp} 同步</Text>
+      {p.stale ? <Text font={8.5} fontWeight="semibold" foregroundStyle="#FFFFFF" lineLimit={1}
+        padding={{ horizontal: 5, vertical: 2 }} background={<Capsule fill={AMBER} />}>已过期</Text> : null}
+      <Text font={8.5} foregroundStyle={p.stale ? AMBER : MUTED} lineLimit={1} minScaleFactor={0.7}>{stamp} 同步</Text>
       <Button buttonStyle="plain" intent={RefreshIntent(undefined)}>
         <Image systemName="arrow.clockwise" font={11} foregroundStyle={BLUE} />
       </Button>
@@ -92,7 +96,7 @@ async function main() {
   const gap = 7
   const col2 = Math.floor((inner - gap) / 2)
   const col3 = Math.floor((inner - gap * 2) / 3)
-  const next = { policy: 'after', date: new Date(Date.now() + 30 * 60_000) }
+  const next = { policy: 'after', date: nextReloadDate() }
 
   if (!dataUrl()) {
     await Widget.present(
@@ -104,7 +108,8 @@ async function main() {
     return
   }
   let data = cached()
-  try { data = await fetchUsage() } catch {}
+  let fetchFailed = false
+  try { data = await fetchUsage() } catch { fetchFailed = true }
   if (!data) {
     await Widget.present(
       <VStack spacing={8} padding={14} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}>
@@ -117,10 +122,45 @@ async function main() {
   const s = data.space
   const remain = Math.max(0, 100 - c.usedPct)
   const countdown = resetCountdown(c.resetText)
+  const stale = isStale(data, fetchFailed)
   const today = s?.daily?.[s.daily.length - 1]
   const todayTokens = today ? today.chat + today.background + today.other + (today.space || 0) : undefined
   const yesterday = s?.daily?.[s.daily.length - 2]
   const yTokens = yesterday ? yesterday.chat + yesterday.background + yesterday.other + (yesterday.space || 0) : undefined
+
+  // 锁屏三尺寸：单色渲染，只给最关键数字，不套卡片背景
+  if (family.startsWith('accessory')) {
+    const remainText = remain.toFixed(0) + '%'
+    if (family === 'accessoryInline') {
+      await Widget.present(
+        <HStack spacing={4} widgetURL={Script.createRunURLScheme((Script as any).name || 'MusePanelShare')}>
+          <Image systemName="moon.stars.fill" font={13} />
+          <Text font={15} fontWeight="semibold" lineLimit={1}>Muse 剩余 {remainText}{stale ? ' · 过期' : ''}</Text>
+        </HStack>, next)
+    } else if (family === 'accessoryCircular') {
+      await Widget.present(
+        <VStack spacing={0} frame={Widget.displaySize}
+          widgetURL={Script.createRunURLScheme((Script as any).name || 'MusePanelShare')}
+          widgetBackground={{ style: 'regularMaterial', shape: 'circle' }}>
+          <Image systemName="moon.stars.fill" font={11} />
+          <Text font={17} fontWeight="bold" monospacedDigit lineLimit={1} minScaleFactor={0.6}>{remainText}</Text>
+          <Text font={8} lineLimit={1}>{stale ? '已过期' : '剩余'}</Text>
+        </VStack>, next)
+    } else {
+      await Widget.present(
+        <VStack alignment="leading" spacing={1} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}
+          widgetURL={Script.createRunURLScheme((Script as any).name || 'MusePanelShare')}>
+          <HStack spacing={4}>
+            <Image systemName="moon.stars.fill" font={11} />
+            <Text font={12} fontWeight="bold" lineLimit={1}>Muse 剩余 {remainText}</Text>
+            {stale ? <Text font={10} fontWeight="semibold" lineLimit={1}>· 已过期</Text> : null}
+          </HStack>
+          <Text font={11} lineLimit={1} minScaleFactor={0.7}>{countdown}</Text>
+          <Text font={11} lineLimit={1} minScaleFactor={0.7}>今日 {fmtTokens(todayTokens)} token · 追加 {c.extraLeftYi == null ? '—' : c.extraLeftYi + '亿'}</Text>
+        </VStack>, next)
+    }
+    return
+  }
 
   // width 显式传入：条宽 = 列宽 - 内边距，百分比大字可缩放，侧注 minWidth:0 可压缩
   const remainCard = (width: number, font: number) => (
@@ -157,11 +197,11 @@ async function main() {
     const tight = H < 165
     await Widget.present(
       <VStack spacing={tight ? 5 : 6} padding={pad} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}>
-        <Header data={data} small />
+        <Header data={data} small stale={stale} />
         {remainCard(inner, tight ? 28 : 32)}
         <HStack spacing={6}>
           <Cell compact width={Math.floor((inner - 6) / 2)} icon="sun.max.fill" label="今日 token" value={fmtTokens(todayTokens)} color={AMBER} />
-          <Cell compact width={Math.floor((inner - 6) / 2)} icon="plus.circle.fill" label="追加剩余" value={(c.extraLeftYi ?? '—') + '亿'} color={PURPLE} />
+          <Cell compact width={Math.floor((inner - 6) / 2)} icon="plus.circle.fill" label="追加剩余" value={c.extraLeftYi == null ? '—' : c.extraLeftYi + '亿'} color={PURPLE} />
         </HStack>
       </VStack>, next)
     return
@@ -171,11 +211,11 @@ async function main() {
     // 中号高度预算 ~160pt：标题18 + 顶行~72 + 底行36 + 间距/内边距，底行不带副行
     await Widget.present(
       <VStack spacing={5} padding={pad} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}>
-        <Header data={data} />
+        <Header data={data} stale={stale} />
         <HStack spacing={gap}>
           {remainCard(col2, 26)}
           <VStack spacing={5} frame={{ width: col2, alignment: 'leading' }}>
-            <Cell compact width={col2} icon="plus.circle.fill" label="追加额度剩余" value={(c.extraLeftYi ?? '—') + '亿 token'}
+            <Cell compact width={col2} icon="plus.circle.fill" label="追加额度剩余" value={c.extraLeftYi == null ? '—' : c.extraLeftYi + '亿 token'}
               sub={c.extraUsedPct != null ? '已用 ' + c.extraUsedPct.toFixed(0) + '%' : undefined} color={PURPLE} />
             {resetRow(col2)}
           </VStack>
@@ -326,7 +366,7 @@ async function main() {
     const rightW = inner - gap - leftW
     await Widget.present(
       <VStack spacing={6} padding={pad} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}>
-        <Header data={data} />
+        <Header data={data} stale={stale} />
         <HStack spacing={gap} alignment="top">
           <VStack spacing={6} frame={{ width: leftW, alignment: 'leading' }}>
             {remainCard(leftW, 34)}
@@ -335,7 +375,7 @@ async function main() {
               <Cell compact width={Math.floor((leftW - 6) / 2)} icon="sum" label="累计 token" value={fmtTokens(s?.totals?.totalTokens)} color={BLUE} />
             </HStack>
             <HStack spacing={6}>
-              <Cell compact width={Math.floor((leftW - 6) / 2)} icon="plus.circle.fill" label="追加剩余" value={(c.extraLeftYi ?? '—') + '亿'} color={PURPLE} />
+              <Cell compact width={Math.floor((leftW - 6) / 2)} icon="plus.circle.fill" label="追加剩余" value={c.extraLeftYi == null ? '—' : c.extraLeftYi + '亿'} color={PURPLE} />
               <Cell compact width={Math.floor((leftW - 6) / 2)} icon="calendar" label="重置时间" value={c.resetText.replace(' at ', ' ')} color={BLUE} />
             </HStack>
           </VStack>
@@ -350,11 +390,11 @@ async function main() {
 
   await Widget.present(
     <VStack spacing={roomy ? 7 : 5} padding={pad} frame={{ maxWidth: 'infinity', maxHeight: 'infinity', alignment: 'leading' }}>
-      <Header data={data} />
+      <Header data={data} stale={stale} />
       <HStack spacing={gap}>
         {remainCard(col2, roomy ? 38 : 30)}
         <VStack spacing={5} frame={{ width: col2, alignment: 'leading' }}>
-          <Cell compact={!roomy} width={col2} icon="plus.circle.fill" label="追加额度剩余" value={(c.extraLeftYi ?? '—') + '亿 token'}
+          <Cell compact={!roomy} width={col2} icon="plus.circle.fill" label="追加额度剩余" value={c.extraLeftYi == null ? '—' : c.extraLeftYi + '亿 token'}
             sub={c.extraUsedPct != null ? '已用 ' + c.extraUsedPct.toFixed(0) + '%' : undefined} color={PURPLE} />
           {roomy
             ? <Cell width={col2} icon="calendar" label="重置时间" value={c.resetText.replace(' at ', ' ')} sub={countdown} color={BLUE} />
@@ -382,6 +422,6 @@ main().catch(async () => {
         <Text font={14} fontWeight="bold" lineLimit={1} minScaleFactor={0.7}>Muse 用量面板</Text>
         <Text font={11}>渲染异常，打开脚本查看</Text>
       </VStack>,
-      { policy: 'after', date: new Date(Date.now() + 30 * 60_000) })
+      { policy: 'after', date: nextReloadDate() })
   } catch {}
 })
