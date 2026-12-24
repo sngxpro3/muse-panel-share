@@ -1,0 +1,1 @@
+{"name": "MusePanelShare", "localizedNames": {"zh": "Muse 用量面板"}, "description": "桌面小组件显示 Muse 每周额度、追加额度、今日/累计 token、逐时逐日趋势、云存储。首次运行复制内置提示词发给自己的 Muse，它会实装每小时数据同步并回给你数据地址，粘贴保存即可。", "version": "1.2.0", "entry": "index.tsx", "runInApp": true, "icon": "chart.bar.fill", "color": "#6D4BD8", "author": {"name": "月华凝霜"}}
